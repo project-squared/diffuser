@@ -1,0 +1,13 @@
+[package]
+name = "diffuser"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Convert Represent Markdown presentations into timed MP4 videos with an egui studio."
+
+[dependencies]
+eframe = "0.38"
+pulldown-cmark = "0.13"
+rfd = "0.18"
+tiny-skia = "0.11"
+cosmic-text = "0.12"
