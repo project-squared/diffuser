@@ -5,7 +5,7 @@ use crate::color::{
 use crate::deck::DeckMetadata;
 use crate::renderer::{fill_rounded_rect, RenderEngine};
 use cosmic_text::Align;
-use tiny_skia::{Color, Pixmap, Rect};
+use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VisualizerKind {
@@ -14,14 +14,34 @@ pub enum VisualizerKind {
     StepSequencer,
     SpectrumBars,
     Waveform,
+    CircularSpectrum,
+    RadialWaveform,
+    ConcentricRings,
+    VuMeters,
+    Lissajous,
+    Starfield,
+    ParticleBurst,
+    DigitalRain,
+    AuroraWaves,
+    EqualizerGrid,
 }
 
 impl VisualizerKind {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 14] = [
         Self::None,
         Self::StepSequencer,
         Self::SpectrumBars,
         Self::Waveform,
+        Self::CircularSpectrum,
+        Self::RadialWaveform,
+        Self::ConcentricRings,
+        Self::VuMeters,
+        Self::Lissajous,
+        Self::Starfield,
+        Self::ParticleBurst,
+        Self::DigitalRain,
+        Self::AuroraWaves,
+        Self::EqualizerGrid,
     ];
 
     pub fn is_vertical(&self) -> bool {
@@ -34,6 +54,16 @@ impl VisualizerKind {
             Self::StepSequencer => "Step Sequencer (9:16)",
             Self::SpectrumBars => "Spectrum Bars (9:16)",
             Self::Waveform => "Waveform (9:16)",
+            Self::CircularSpectrum => "Circular Spectrum (9:16)",
+            Self::RadialWaveform => "Radial Waveform (9:16)",
+            Self::ConcentricRings => "Concentric Rings (9:16)",
+            Self::VuMeters => "VU Meters (9:16)",
+            Self::Lissajous => "Lissajous Scope (9:16)",
+            Self::Starfield => "Starfield (9:16)",
+            Self::ParticleBurst => "Particle Burst (9:16)",
+            Self::DigitalRain => "Digital Rain (9:16)",
+            Self::AuroraWaves => "Aurora Waves (9:16)",
+            Self::EqualizerGrid => "Equalizer Grid (9:16)",
         }
     }
 }
@@ -49,6 +79,7 @@ pub fn render_visualizer(
     width: u32,
     height: u32,
     show_header: bool,
+    sensitivity: f32,
 ) -> Vec<u8> {
     let mut pixmap = Pixmap::new(width, height).expect("valid visualizer pixmap dimensions");
     let bg = meta.background_color();
@@ -58,7 +89,12 @@ pub fn render_visualizer(
     let muted = muted_text_color(bg);
     let accent = accent_color(bg);
     let surface = code_surface_color(bg);
-    let features = sample_audio_features(track, t_secs, total_secs);
+    let mut features = sample_audio_features(track, t_secs, total_secs);
+    let sens = sensitivity.max(0.0);
+    features.rms = (features.rms * sens).clamp(0.0, 1.0);
+    for b in &mut features.bands {
+        *b = (*b * sens).clamp(0.0, 1.0);
+    }
 
     let scale = height as f32 / 960.0;
     let pad_x = (64.0 * scale).round();
@@ -139,6 +175,153 @@ pub fn render_visualizer(
                 &features,
                 fg,
                 muted,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::CircularSpectrum => {
+            draw_circular_spectrum(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                &features,
+                fg,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::RadialWaveform => {
+            draw_radial_waveform(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                t_secs,
+                &features,
+                fg,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::ConcentricRings => {
+            draw_concentric_rings(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                &features,
+                muted,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::VuMeters => {
+            draw_vu_meters(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                &features,
+                fg,
+                muted,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::Lissajous => {
+            draw_lissajous(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                t_secs,
+                &features,
+                fg,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::Starfield => {
+            draw_starfield(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                t_secs,
+                &features,
+                fg,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::ParticleBurst => {
+            draw_particle_burst(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                t_secs,
+                &features,
+                fg,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::DigitalRain => {
+            draw_digital_rain(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                t_secs,
+                &features,
+                fg,
+                accent,
+                surface,
+            );
+        }
+        VisualizerKind::AuroraWaves => {
+            draw_aurora_waves(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                t_secs,
+                &features,
+                fg,
+                muted,
+                accent,
+            );
+        }
+        VisualizerKind::EqualizerGrid => {
+            draw_equalizer_grid(
+                &mut pixmap,
+                pad_x,
+                body_top,
+                content_w,
+                body_h,
+                scale,
+                &features,
+                fg,
                 accent,
                 surface,
             );
@@ -349,6 +532,471 @@ fn format_mm_ss(secs: f32) -> String {
     format!("{m:02}:{s:02}")
 }
 
+fn make_paint(color: RgbaColor, alpha_mul: f32) -> Paint<'static> {
+    let mut paint = Paint::default();
+    let a = ((color.a as f32) * alpha_mul.clamp(0.0, 1.0)).round() as u8;
+    paint.set_color_rgba8(color.r, color.g, color.b, a);
+    paint.anti_alias = true;
+    paint
+}
+
+fn stroke_path(
+    pixmap: &mut Pixmap,
+    path: &tiny_skia::Path,
+    color: RgbaColor,
+    alpha_mul: f32,
+    width: f32,
+) {
+    let paint = make_paint(color, alpha_mul);
+    let mut stroke = Stroke::default();
+    stroke.width = width.max(1.0);
+    pixmap.stroke_path(path, &paint, &stroke, Transform::identity(), None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_circular_spectrum(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let max_r = w.min(h) * 0.44;
+    let base_r = max_r * (0.32 + features.rms * 0.10);
+
+    // Subtle inner ring
+    if let Some(circle) = PathBuilder::from_circle(cx, cy, base_r * 0.92) {
+        stroke_path(pixmap, &circle, surface, 1.0, 3.0 * scale);
+    }
+
+    let bar_count = NUM_BANDS * 2;
+    let stroke_w = (10.0 * scale).max(2.0);
+    for i in 0..bar_count {
+        let band = features.bands[i % NUM_BANDS];
+        let angle = (i as f32 / bar_count as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+        let len = base_r + band * (max_r - base_r);
+        let x0 = cx + angle.cos() * base_r;
+        let y0 = cy + angle.sin() * base_r;
+        let x1 = cx + angle.cos() * len;
+        let y1 = cy + angle.sin() * len;
+
+        let mut pb = PathBuilder::new();
+        pb.move_to(x0, y0);
+        pb.line_to(x1, y1);
+        if let Some(path) = pb.finish() {
+            let color = if band > 0.65 { accent } else { fg };
+            stroke_path(pixmap, &path, color, 0.35 + band * 0.65, stroke_w);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_radial_waveform(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    t_secs: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let base_r = w.min(h) * 0.28;
+    let amp = w.min(h) * 0.16;
+
+    if let Some(guide) = PathBuilder::from_circle(cx, cy, base_r) {
+        stroke_path(pixmap, &guide, surface, 0.8, 2.0 * scale);
+    }
+
+    let points = 96usize;
+    let mut pb = PathBuilder::new();
+    for i in 0..=points {
+        let frac = (i % points) as f32 / points as f32;
+        let angle = frac * std::f32::consts::TAU;
+        let b_idx = ((frac * NUM_BANDS as f32) as usize) % NUM_BANDS;
+        let next_idx = (b_idx + 1) % NUM_BANDS;
+        let blend = (frac * NUM_BANDS as f32).fract();
+        let band = features.bands[b_idx] * (1.0 - blend) + features.bands[next_idx] * blend;
+        let ripple = (angle * 6.0 + t_secs * 4.0).sin() * 0.25 * features.rms;
+        let r = base_r + (band - 0.2 + ripple) * amp;
+        let px = cx + angle.cos() * r;
+        let py = cy + angle.sin() * r;
+        if i == 0 {
+            pb.move_to(px, py);
+        } else {
+            pb.line_to(px, py);
+        }
+    }
+    if let Some(path) = pb.finish() {
+        stroke_path(pixmap, &path, accent, 0.95, 4.0 * scale);
+    }
+    if let Some(core) = PathBuilder::from_circle(cx, cy, base_r * (0.25 + features.rms * 0.2)) {
+        let paint = make_paint(fg, 0.18 + features.rms * 0.35);
+        pixmap.fill_path(&core, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_concentric_rings(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    features: &AudioFrameFeatures,
+    muted: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let max_r = w.min(h) * 0.45;
+    let rings = NUM_BANDS.min(12);
+
+    for i in 0..rings {
+        let frac = (i + 1) as f32 / rings as f32;
+        let band = features.bands[i % NUM_BANDS];
+        let r = (max_r * frac * (0.65 + band * 0.45)).clamp(4.0, max_r);
+        if let Some(circle) = PathBuilder::from_circle(cx, cy, r) {
+            let color = if band > 0.45 {
+                accent
+            } else if band > 0.18 {
+                muted
+            } else {
+                surface
+            };
+            let stroke_w = (1.5 + band * 12.0) * scale;
+            stroke_path(pixmap, &circle, color, 0.30 + band * 0.70, stroke_w);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_vu_meters(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    muted: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cols = 6usize;
+    let gap = 16.0 * scale;
+    let col_w = ((w - gap * (cols - 1) as f32) / cols as f32).max(16.0);
+    let segments = 16usize;
+    let seg_gap = 6.0 * scale;
+    let seg_h = ((h - seg_gap * (segments - 1) as f32) / segments as f32).max(4.0);
+
+    for c in 0..cols {
+        let band_idx = (c * NUM_BANDS) / cols;
+        let level = (features.bands[band_idx] * 0.8 + features.rms * 0.25).clamp(0.0, 1.0);
+        let active_segs = (level * segments as f32).round() as usize;
+        let cx = x + c as f32 * (col_w + gap);
+
+        for s in 0..segments {
+            let sy = y + h - (s + 1) as f32 * seg_h - s as f32 * seg_gap;
+            let color = if s < active_segs {
+                if s >= segments * 3 / 4 {
+                    accent
+                } else if s >= segments / 2 {
+                    fg
+                } else {
+                    muted
+                }
+            } else {
+                surface
+            };
+            if let Some(rect) = Rect::from_xywh(cx, sy, col_w, seg_h) {
+                fill_rounded_rect(pixmap, rect, 3.0 * scale, color);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_lissajous(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    t_secs: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let rx = w * 0.42;
+    let ry = h * 0.40;
+
+    // Crosshair guides
+    let mut guide = PathBuilder::new();
+    guide.move_to(x, cy);
+    guide.line_to(x + w, cy);
+    guide.move_to(cx, y);
+    guide.line_to(cx, y + h);
+    if let Some(path) = guide.finish() {
+        stroke_path(pixmap, &path, surface, 0.6, 1.5 * scale);
+    }
+
+    let freq_x = 2.0 + (features.bands[1] * 3.0).round();
+    let freq_y = 3.0 + (features.bands[NUM_BANDS / 2] * 3.0).round();
+    let phase = t_secs * 1.8 + features.rms * 2.5;
+    let steps = 180usize;
+
+    let mut pb = PathBuilder::new();
+    for i in 0..=steps {
+        let u = (i as f32 / steps as f32) * std::f32::consts::TAU;
+        let px = cx + (u * freq_x + phase).sin() * rx * (0.65 + features.rms * 0.35);
+        let py = cy + (u * freq_y).sin() * ry * (0.65 + features.bands[0] * 0.35);
+        if i == 0 {
+            pb.move_to(px, py);
+        } else {
+            pb.line_to(px, py);
+        }
+    }
+    if let Some(path) = pb.finish() {
+        stroke_path(pixmap, &path, fg, 0.25, 8.0 * scale);
+        stroke_path(pixmap, &path, accent, 0.95, 3.0 * scale);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_starfield(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    t_secs: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let stars = 72usize;
+    let speed = 0.35 + features.rms * 1.4;
+
+    for i in 0..stars {
+        let seed = (i as f32 * 12.9898).sin() * 43758.5453;
+        let angle = (seed.fract().abs()) * std::f32::consts::TAU;
+        let z = ((seed * 0.37).fract().abs() - (t_secs * speed * 0.25)).rem_euclid(1.0);
+        let depth = (1.0 - z).max(0.05);
+        let dist = depth * depth * w.max(h) * 0.55;
+        let sx = cx + angle.cos() * dist;
+        let sy = cy + angle.sin() * dist;
+
+        if sx >= x && sx <= x + w && sy >= y && sy <= y + h {
+            let r = (1.5 + depth * 4.5 * (1.0 + features.rms)) * scale;
+            let color = if i % 5 == 0 {
+                accent
+            } else if depth > 0.6 {
+                fg
+            } else {
+                surface
+            };
+            if let Some(dot) = PathBuilder::from_circle(sx, sy, r) {
+                let paint = make_paint(color, 0.3 + depth * 0.7);
+                pixmap.fill_path(&dot, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_particle_burst(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    t_secs: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let max_r = w.min(h) * 0.45;
+    let count = 64usize;
+
+    for i in 0..count {
+        let band = features.bands[i % NUM_BANDS];
+        let angle = (i as f32 / count as f32) * std::f32::consts::TAU + t_secs * 0.4;
+        let pulse = ((t_secs * 1.5 + i as f32 * 0.13).sin() * 0.5 + 0.5) * 0.3;
+        let r = max_r * (0.18 + band * 0.65 + pulse);
+        let px = cx + angle.cos() * r;
+        let py = cy + angle.sin() * r;
+        let dot_r = (3.0 + band * 8.0) * scale;
+        let color = if band > 0.55 {
+            accent
+        } else if band > 0.25 {
+            fg
+        } else {
+            surface
+        };
+        if let Some(dot) = PathBuilder::from_circle(px, py, dot_r) {
+            let paint = make_paint(color, 0.4 + band * 0.6);
+            pixmap.fill_path(&dot, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_digital_rain(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    t_secs: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cols = 12usize;
+    let rows = 20usize;
+    let gap = 6.0 * scale;
+    let cell_w = ((w - gap * (cols - 1) as f32) / cols as f32).max(6.0);
+    let cell_h = ((h - gap * (rows - 1) as f32) / rows as f32).max(6.0);
+
+    for c in 0..cols {
+        let band = features.bands[c % NUM_BANDS];
+        let speed = 3.0 + (c % 4) as f32 * 1.5 + band * 6.0;
+        let head = ((t_secs * speed + c as f32 * 3.7) % (rows as f32 + 6.0)) as isize;
+        let trail = (4.0 + band * 8.0).round() as isize;
+        let cx = x + c as f32 * (cell_w + gap);
+
+        for r in 0..rows {
+            let dist = head - r as isize;
+            let color = if dist == 0 {
+                accent
+            } else if dist > 0 && dist <= trail {
+                fg
+            } else {
+                surface
+            };
+            let ry = y + r as f32 * (cell_h + gap);
+            if let Some(rect) = Rect::from_xywh(cx, ry, cell_w, cell_h) {
+                fill_rounded_rect(pixmap, rect, 2.0 * scale, color);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_aurora_waves(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    t_secs: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    muted: RgbaColor,
+    accent: RgbaColor,
+) {
+    let layers = 5usize;
+    let steps = 80usize;
+
+    for l in 0..layers {
+        let band = features.bands[(l * 2) % NUM_BANDS];
+        let base_y = y + h * (0.25 + l as f32 * 0.13);
+        let amp = h * (0.06 + band * 0.14);
+        let freq = 2.0 + l as f32 * 0.7;
+        let phase = t_secs * (1.2 + l as f32 * 0.35) + l as f32;
+
+        let mut pb = PathBuilder::new();
+        for s in 0..=steps {
+            let frac = s as f32 / steps as f32;
+            let px = x + frac * w;
+            let py = base_y + (frac * std::f32::consts::TAU * freq + phase).sin() * amp;
+            if s == 0 {
+                pb.move_to(px, py);
+            } else {
+                pb.line_to(px, py);
+            }
+        }
+        if let Some(path) = pb.finish() {
+            let color = if l % 2 == 0 { accent } else if l == 1 { fg } else { muted };
+            stroke_path(pixmap, &path, color, 0.45 + band * 0.55, (4.0 + band * 6.0) * scale);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_equalizer_grid(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    features: &AudioFrameFeatures,
+    fg: RgbaColor,
+    accent: RgbaColor,
+    surface: RgbaColor,
+) {
+    let cols = NUM_BANDS.min(12);
+    let rows = 12usize;
+    let gap = 8.0 * scale;
+    let cell_w = ((w - gap * (cols - 1) as f32) / cols as f32).max(6.0);
+    let cell_h = ((h - gap * (rows - 1) as f32) / rows as f32).max(6.0);
+
+    for c in 0..cols {
+        let level = features.bands[c % NUM_BANDS].clamp(0.0, 1.0);
+        let lit_rows = (level * rows as f32).round() as usize;
+        let cx = x + c as f32 * (cell_w + gap);
+
+        for r in 0..rows {
+            let from_bottom = rows - 1 - r;
+            let color = if from_bottom < lit_rows {
+                if from_bottom >= rows * 2 / 3 {
+                    accent
+                } else {
+                    fg
+                }
+            } else {
+                surface
+            };
+            let ry = y + r as f32 * (cell_h + gap);
+            if let Some(rect) = Rect::from_xywh(cx, ry, cell_w, cell_h) {
+                fill_rounded_rect(pixmap, rect, 4.0 * scale, color);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,10 +1010,10 @@ mod tests {
             VisualizerKind::SpectrumBars,
             VisualizerKind::Waveform,
         ] {
-            let buf = render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480, true);
+            let buf = render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480, true, 1.5);
             assert_eq!(buf.len(), 540 * 480 * 4);
             let buf_no_hdr =
-                render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480, false);
+                render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480, false, 1.5);
             assert_eq!(buf_no_hdr.len(), 540 * 480 * 4);
         }
     }

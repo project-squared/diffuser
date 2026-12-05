@@ -52,6 +52,7 @@ pub struct DiffuserApp {
     transition_secs: f32,
     visualizer: VisualizerKind,
     show_visualizer_header: bool,
+    visualizer_sensitivity: f32,
 
     audio_track: Option<AudioTrack>,
     audio_volume: f32,
@@ -83,6 +84,7 @@ impl DiffuserApp {
             transition_secs: 0.4,
             visualizer: VisualizerKind::None,
             show_visualizer_header: true,
+            visualizer_sensitivity: 1.5,
             audio_track: None,
             audio_volume: 0.8,
             audio_player: AudioPlayer::new(),
@@ -251,6 +253,7 @@ impl DiffuserApp {
                 pw,
                 vis_h,
                 self.show_visualizer_header,
+                self.visualizer_sensitivity,
             );
             full.extend_from_slice(&vis);
             full
@@ -417,6 +420,17 @@ impl eframe::App for DiffuserApp {
                 {
                     self.last_preview_key = None;
                 }
+                if self.visualizer.is_vertical()
+                    && ui
+                        .add(
+                            egui::Slider::new(&mut self.visualizer_sensitivity, 0.0..=5.0)
+                                .text("Sensitivity")
+                                .suffix("x"),
+                        )
+                        .changed()
+                {
+                    self.last_preview_key = None;
+                }
 
                 ui.separator();
                 let vertical = self.visualizer.is_vertical();
@@ -471,6 +485,7 @@ impl eframe::App for DiffuserApp {
                             output_path: out_path,
                             visualizer: self.visualizer,
                             show_visualizer_header: self.show_visualizer_header,
+                            visualizer_sensitivity: self.visualizer_sensitivity,
                             audio_track: self.audio_track.clone(),
                             audio_volume: self.audio_volume,
                         };
