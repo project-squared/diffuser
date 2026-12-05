@@ -27,6 +27,39 @@ impl RenderEngine {
         }
     }
 
+    pub(crate) fn draw_text_line(
+        &mut self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        x: f32,
+        y: f32,
+        max_w: f32,
+        font_size: f32,
+        color: RgbaColor,
+        align: Option<Align>,
+    ) {
+        let line_height = font_size * 1.25;
+        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
+        buffer.set_size(&mut self.font_system, Some(max_w), None);
+        let attrs = Attrs::new()
+            .family(Family::SansSerif)
+            .color(CosmicColor::rgba(color.r, color.g, color.b, color.a));
+        buffer.set_text(&mut self.font_system, text, attrs, Shaping::Advanced);
+        for line in buffer.lines.iter_mut() {
+            line.set_align(align);
+        }
+        buffer.shape_until_scroll(&mut self.font_system, false);
+        draw_buffer_to_pixmap(
+            &mut self.font_system,
+            &mut self.swash_cache,
+            &buffer,
+            pixmap,
+            x,
+            y,
+            color,
+        );
+    }
+
     /// Renders a slide to an RGBA8 byte buffer of size `width * height * 4`.
     pub fn render_slide(
         &mut self,
@@ -346,7 +379,7 @@ fn fill_rect(pixmap: &mut Pixmap, rect: Rect, color: RgbaColor) {
     pixmap.fill_rect(rect, &paint, Transform::identity(), None);
 }
 
-fn fill_rounded_rect(pixmap: &mut Pixmap, rect: Rect, radius: f32, color: RgbaColor) {
+pub(crate) fn fill_rounded_rect(pixmap: &mut Pixmap, rect: Rect, radius: f32, color: RgbaColor) {
     let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
     let x = rect.x();
     let y = rect.y();

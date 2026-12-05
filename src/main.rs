@@ -1,9 +1,11 @@
 mod app;
+mod audio;
 mod color;
 mod deck;
 mod export;
 mod renderer;
 mod timing;
+mod visualizer;
 
 use app::DiffuserApp;
 use std::path::PathBuf;

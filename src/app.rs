@@ -1,15 +1,14 @@
+use crate::audio::{AudioPlayer, AudioTrack};
 use crate::deck::Deck;
 use crate::export::{start_export, ExportHandle, ExportSettings, ExportState, ResolutionPreset};
 use crate::renderer::{blend_frames, RenderEngine};
 use crate::timing::{
     auto_duration, build_timeline, sample_timeline_at, total_duration, SpeedPreset, TimingConfig,
 };
+use crate::visualizer::{render_visualizer, VisualizerKind};
 use eframe::egui::{self, Color32, ColorImage, Key, Pos2, Rect, Sense, TextureHandle, Vec2};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-
-const PREVIEW_W: u32 = 960;
-const PREVIEW_H: u32 = 540;
 
 const SAMPLE_DECK: &str = r##"---
 background: "#1e1e2e"
@@ -51,6 +50,12 @@ pub struct DiffuserApp {
     resolution: ResolutionPreset,
     crossfade: bool,
     transition_secs: f32,
+    visualizer: VisualizerKind,
+
+    audio_track: Option<AudioTrack>,
+    audio_volume: f32,
+    audio_player: AudioPlayer,
+    audio_error: Option<String>,
 
     playhead_secs: f32,
     playing: bool,
@@ -59,7 +64,7 @@ pub struct DiffuserApp {
     render_engine: RenderEngine,
     cached_slides: Vec<Vec<u8>>,
     preview_texture: Option<TextureHandle>,
-    last_preview_key: Option<(usize, Option<usize>, u8)>,
+    last_preview_key: Option<(usize, Option<usize>, u8, u32, VisualizerKind)>,
 
     export_handle: Option<ExportHandle>,
     export_status: Option<ExportState>,
@@ -75,6 +80,11 @@ impl DiffuserApp {
             resolution: ResolutionPreset::FullHd1080,
             crossfade: true,
             transition_secs: 0.4,
+            visualizer: VisualizerKind::None,
+            audio_track: None,
+            audio_volume: 0.8,
+            audio_player: AudioPlayer::new(),
+            audio_error: None,
             playhead_secs: 0.0,
             playing: false,
             last_frame_time: None,
@@ -94,6 +104,47 @@ impl DiffuserApp {
         app
     }
 
+    fn preview_dimensions(&self) -> (u32, u32) {
+        if self.visualizer.is_vertical() {
+            (540, 960)
+        } else {
+            (960, 540)
+        }
+    }
+
+    fn set_playing(&mut self, play: bool, total_secs: f32) {
+        self.playing = play;
+        if self.playing {
+            if self.playhead_secs >= total_secs {
+                self.playhead_secs = 0.0;
+            }
+            if let Some(track) = &self.audio_track {
+                self.audio_player
+                    .play_from(track, self.playhead_secs, self.audio_volume);
+            }
+        } else {
+            self.audio_player.stop();
+        }
+    }
+
+    fn load_audio_from_path(&mut self, path: PathBuf) {
+        match AudioTrack::load(path) {
+            Ok(track) => {
+                self.audio_error = None;
+                self.audio_player.stop();
+                if self.playing {
+                    self.audio_player
+                        .play_from(&track, self.playhead_secs, self.audio_volume);
+                }
+                self.audio_track = Some(track);
+                self.last_preview_key = None;
+            }
+            Err(err) => {
+                self.audio_error = Some(err);
+            }
+        }
+    }
+
     fn load_deck_from_path(&mut self, path: PathBuf) {
         match std::fs::read_to_string(&path) {
             Ok(contents) => {
@@ -102,6 +153,7 @@ impl DiffuserApp {
                 self.overrides = vec![None; self.deck.slides.len()];
                 self.playhead_secs = 0.0;
                 self.playing = false;
+                self.audio_player.stop();
                 self.rebuild_preview_cache();
             }
             Err(err) => {
@@ -112,19 +164,30 @@ impl DiffuserApp {
 
     fn rebuild_preview_cache(&mut self) {
         self.overrides.resize(self.deck.slides.len(), None);
+        let (pw, ph) = self.preview_dimensions();
+        let slide_h = if self.visualizer.is_vertical() {
+            ph / 2
+        } else {
+            ph
+        };
         self.cached_slides = self
             .deck
             .slides
             .iter()
             .map(|s| {
                 self.render_engine
-                    .render_slide(s, &self.deck.metadata, PREVIEW_W, PREVIEW_H)
+                    .render_slide(s, &self.deck.metadata, pw, slide_h)
             })
             .collect();
         self.last_preview_key = None;
     }
 
-    fn update_preview_texture(&mut self, ctx: &egui::Context, windows: &[crate::timing::SlideWindow]) {
+    fn update_preview_texture(
+        &mut self,
+        ctx: &egui::Context,
+        windows: &[crate::timing::SlideWindow],
+        total_secs: f32,
+    ) {
         let trans = if self.crossfade {
             self.transition_secs
         } else {
@@ -134,15 +197,31 @@ impl DiffuserApp {
             return;
         };
         let alpha_q = (sample.blend_alpha * 255.0).round() as u8;
-        let key = (sample.current_idx, sample.next_idx, alpha_q);
+        let time_q = if self.visualizer.is_vertical() {
+            (self.playhead_secs * 30.0).round() as u32
+        } else {
+            0
+        };
+        let key = (
+            sample.current_idx,
+            sample.next_idx,
+            alpha_q,
+            time_q,
+            self.visualizer,
+        );
         if self.last_preview_key == Some(key) && self.preview_texture.is_some() {
             return;
         }
         self.last_preview_key = Some(key);
 
-        let pixels = if let Some(next) = sample.next_idx {
+        let (pw, ph) = self.preview_dimensions();
+        let vertical = self.visualizer.is_vertical();
+        let slide_h = if vertical { ph / 2 } else { ph };
+        let vis_h = ph - slide_h;
+
+        let slide_pixels = if let Some(next) = sample.next_idx {
             if sample.blend_alpha > 0.001 {
-                let mut out = vec![0u8; (PREVIEW_W * PREVIEW_H * 4) as usize];
+                let mut out = vec![0u8; (pw * slide_h * 4) as usize];
                 blend_frames(
                     &self.cached_slides[sample.current_idx],
                     &self.cached_slides[next],
@@ -157,10 +236,26 @@ impl DiffuserApp {
             self.cached_slides[sample.current_idx].clone()
         };
 
-        let image = ColorImage::from_rgba_unmultiplied(
-            [PREVIEW_W as usize, PREVIEW_H as usize],
-            &pixels,
-        );
+        let pixels = if vertical {
+            let mut full = Vec::with_capacity((pw * ph * 4) as usize);
+            full.extend_from_slice(&slide_pixels);
+            let vis = render_visualizer(
+                &mut self.render_engine,
+                self.visualizer,
+                &self.deck.metadata,
+                self.audio_track.as_ref(),
+                self.playhead_secs,
+                total_secs,
+                pw,
+                vis_h,
+            );
+            full.extend_from_slice(&vis);
+            full
+        } else {
+            slide_pixels
+        };
+
+        let image = ColorImage::from_rgba_unmultiplied([pw as usize, ph as usize], &pixels);
         match &mut self.preview_texture {
             Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
             None => {
@@ -202,10 +297,7 @@ impl eframe::App for DiffuserApp {
 
         // Handle Space to play/pause
         if ctx.input(|i| i.key_pressed(Key::Space)) && !ctx.egui_wants_keyboard_input() {
-            self.playing = !self.playing;
-            if self.playing && self.playhead_secs >= total_secs {
-                self.playhead_secs = 0.0;
-            }
+            self.set_playing(!self.playing, total_secs);
         }
 
         // Advance playback
@@ -216,14 +308,14 @@ impl eframe::App for DiffuserApp {
                 self.playhead_secs += dt;
                 if self.playhead_secs >= total_secs {
                     self.playhead_secs = total_secs;
-                    self.playing = false;
+                    self.set_playing(false, total_secs);
                 }
             }
             ctx.request_repaint();
         }
         self.last_frame_time = Some(now);
 
-        self.update_preview_texture(&ctx, &windows);
+        self.update_preview_texture(&ctx, &windows, total_secs);
 
         // Top toolbar
         egui::Panel::top("top_bar").show(ui, |ui| {
@@ -273,15 +365,60 @@ impl eframe::App for DiffuserApp {
                 }
 
                 ui.separator();
+                if ui.button("Audio...").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Audio", &["mp3", "wav", "flac", "ogg", "m4a", "aac"])
+                        .pick_file()
+                    {
+                        self.load_audio_from_path(path);
+                    }
+                }
+                if let Some(track) = &self.audio_track {
+                    ui.label(format!("{} ({:.1}s)", track.name, track.duration_secs));
+                    if ui
+                        .add(egui::Slider::new(&mut self.audio_volume, 0.0..=1.0).text("Vol"))
+                        .changed()
+                    {
+                        self.audio_player.set_volume(self.audio_volume);
+                    }
+                    if ui.small_button("×").on_hover_text("Remove background track").clicked() {
+                        self.audio_track = None;
+                        self.audio_player.stop();
+                        self.last_preview_key = None;
+                    }
+                } else {
+                    ui.weak("No audio");
+                }
+
+                ui.separator();
+                ui.label("Visualizer:");
+                let prev_vis = self.visualizer;
+                egui::ComboBox::from_id_salt("vis_combo")
+                    .selected_text(self.visualizer.label())
+                    .show_ui(ui, |ui| {
+                        for vis in VisualizerKind::ALL {
+                            ui.selectable_value(&mut self.visualizer, vis, vis.label());
+                        }
+                    });
+                if self.visualizer != prev_vis {
+                    if self.visualizer.is_vertical() != prev_vis.is_vertical() {
+                        self.rebuild_preview_cache();
+                    } else {
+                        self.last_preview_key = None;
+                    }
+                }
+
+                ui.separator();
+                let vertical = self.visualizer.is_vertical();
                 egui::ComboBox::from_id_salt("res_combo")
-                    .selected_text(self.resolution.label())
+                    .selected_text(self.resolution.label_for(vertical))
                     .show_ui(ui, |ui| {
                         for res in [
                             ResolutionPreset::Hd720,
                             ResolutionPreset::FullHd1080,
                             ResolutionPreset::Uhd4K,
                         ] {
-                            ui.selectable_value(&mut self.resolution, res, res.label());
+                            ui.selectable_value(&mut self.resolution, res, res.label_for(vertical));
                         }
                     });
 
@@ -322,6 +459,9 @@ impl eframe::App for DiffuserApp {
                                 0.0
                             },
                             output_path: out_path,
+                            visualizer: self.visualizer,
+                            audio_track: self.audio_track.clone(),
+                            audio_volume: self.audio_volume,
                         };
                         self.export_handle =
                             Some(start_export(self.deck.clone(), windows.clone(), settings));
@@ -329,6 +469,10 @@ impl eframe::App for DiffuserApp {
                     }
                 }
             });
+
+            if let Some(err) = &self.audio_error {
+                ui.colored_label(Color32::LIGHT_RED, format!("Audio error: {err}"));
+            }
 
             if let Some(status) = &self.export_status {
                 match status {
@@ -377,6 +521,15 @@ impl eframe::App for DiffuserApp {
                                 {
                                     if let Some(w) = windows.get(i) {
                                         self.playhead_secs = w.start_secs;
+                                        if self.playing {
+                                            if let Some(track) = &self.audio_track {
+                                                self.audio_player.play_from(
+                                                    track,
+                                                    self.playhead_secs,
+                                                    self.audio_volume,
+                                                );
+                                            }
+                                        }
                                     }
                                 }
                             });
@@ -415,10 +568,7 @@ impl eframe::App for DiffuserApp {
                 ui.horizontal(|ui| {
                     let play_label = if self.playing { "Pause" } else { "Play" };
                     if ui.button(play_label).clicked() {
-                        self.playing = !self.playing;
-                        if self.playing && self.playhead_secs >= total_secs {
-                            self.playhead_secs = 0.0;
-                        }
+                        self.set_playing(!self.playing, total_secs);
                     }
                     ui.label(format!(
                         "{:.1}s / {:.1}s",
@@ -458,16 +608,17 @@ impl eframe::App for DiffuserApp {
                         if let Some(pos) = response.interact_pointer_pos() {
                             let frac = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
                             self.playhead_secs = frac * total_secs;
-                            self.playing = false;
+                            self.set_playing(false, total_secs);
                         }
                     }
                 }
             });
 
         // Center live WYSIWYG slide preview
+        let (pw, ph) = self.preview_dimensions();
         egui::CentralPanel::default().show(ui, |ui| {
             let avail = ui.available_size();
-            let aspect = PREVIEW_W as f32 / PREVIEW_H as f32;
+            let aspect = pw as f32 / ph as f32;
             let (w, h) = if avail.x / avail.y.max(1.0) > aspect {
                 (avail.y * aspect, avail.y)
             } else {
