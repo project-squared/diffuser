@@ -159,7 +159,7 @@ pub fn sample_audio_features(
 
     let dur = track.duration_secs.max(0.001);
     let looped_t = if t_secs <= 0.0 { 0.0 } else { t_secs % dur };
-    let track_progress = (looped_t / dur).clamp(0.0, 1.0);
+    let track_progress = (t_secs / safe_total).clamp(0.0, 1.0);
 
     let center_idx = ((looped_t * track.sample_rate as f32) as usize)
         .min(track.mono_samples.len().saturating_sub(1));
@@ -210,8 +210,8 @@ pub fn sample_audio_features(
         rms,
         bands,
         track_progress,
-        track_time_secs: looped_t,
-        track_duration_secs: dur,
+        track_time_secs: t_secs.clamp(0.0, safe_total),
+        track_duration_secs: safe_total,
     }
 }
 
@@ -388,7 +388,7 @@ mod tests {
         assert!(feat.rms > 0.3, "expected nonzero rms, got {}", feat.rms);
         let max_band = feat.bands.iter().copied().fold(0.0f32, f32::max);
         assert!(max_band > 0.2, "expected nonzero band peak, got {max_band}");
-        assert!((feat.track_progress - 0.5).abs() < 0.01);
+        assert!((feat.track_progress - 0.1).abs() < 0.01);
     }
 
     #[test]
@@ -403,7 +403,9 @@ mod tests {
         };
 
         let feat = sample_audio_features(Some(&track), 2.5, 10.0);
-        assert!((feat.track_time_secs - 0.5).abs() < 0.01);
+        assert!((feat.track_time_secs - 2.5).abs() < 0.01);
+        assert!((feat.track_duration_secs - 10.0).abs() < 0.01);
         assert!((feat.track_progress - 0.25).abs() < 0.01);
+        assert!(feat.rms > 0.0);
     }
 }

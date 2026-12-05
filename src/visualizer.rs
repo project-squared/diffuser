@@ -68,23 +68,9 @@ pub fn render_visualizer(
         fill_rounded_rect(&mut pixmap, div_rect, 0.0, surface);
     }
 
-    // Header: track name (left) + timecode (right)
-    let title = track
-        .map(|t| t.name.as_str())
-        .unwrap_or("Presentation Progress");
+    // Header: presentation timecode (right-aligned)
     let title_size = (26.0 * scale).max(12.0);
     let content_w = (width as f32 - pad_x * 2.0).max(100.0);
-
-    engine.draw_text_line(
-        &mut pixmap,
-        title,
-        pad_x,
-        pad_y,
-        content_w * 0.68,
-        title_size,
-        fg,
-        Some(Align::Left),
-    );
 
     let time_str = format!(
         "{} / {}",
@@ -94,9 +80,9 @@ pub fn render_visualizer(
     engine.draw_text_line(
         &mut pixmap,
         &time_str,
-        pad_x + content_w * 0.68,
+        pad_x,
         pad_y,
-        content_w * 0.32,
+        content_w,
         title_size,
         muted,
         Some(Align::Right),
@@ -144,6 +130,7 @@ pub fn render_visualizer(
                 content_w,
                 body_h,
                 scale,
+                total_secs,
                 track,
                 &features,
                 fg,
@@ -285,6 +272,7 @@ fn draw_waveform(
     w: f32,
     h: f32,
     scale: f32,
+    total_secs: f32,
     track: Option<&AudioTrack>,
     features: &AudioFrameFeatures,
     fg: RgbaColor,
@@ -303,11 +291,15 @@ fn draw_waveform(
         fill_rounded_rect(pixmap, base_rect, 1.0, surface);
     }
 
+    let safe_total = total_secs.max(0.001);
     for i in 0..buckets {
         let frac = i as f32 / (buckets - 1).max(1) as f32;
         let amp = if let Some(t) = track {
             let peaks = &t.waveform_peaks;
-            let idx = ((frac * peaks.len() as f32) as usize).min(peaks.len().saturating_sub(1));
+            let track_dur = t.duration_secs.max(0.001);
+            let bucket_t = (frac * safe_total) % track_dur;
+            let track_frac = (bucket_t / track_dur).clamp(0.0, 1.0);
+            let idx = ((track_frac * peaks.len() as f32) as usize).min(peaks.len().saturating_sub(1));
             peaks[idx]
         } else {
             let band = features.bands[i % NUM_BANDS];
