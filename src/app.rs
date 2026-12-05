@@ -51,6 +51,7 @@ pub struct DiffuserApp {
     crossfade: bool,
     transition_secs: f32,
     visualizer: VisualizerKind,
+    show_visualizer_header: bool,
 
     audio_track: Option<AudioTrack>,
     audio_volume: f32,
@@ -81,6 +82,7 @@ impl DiffuserApp {
             crossfade: true,
             transition_secs: 0.4,
             visualizer: VisualizerKind::None,
+            show_visualizer_header: true,
             audio_track: None,
             audio_volume: 0.8,
             audio_player: AudioPlayer::new(),
@@ -248,6 +250,7 @@ impl DiffuserApp {
                 total_secs,
                 pw,
                 vis_h,
+                self.show_visualizer_header,
             );
             full.extend_from_slice(&vis);
             full
@@ -407,6 +410,13 @@ impl eframe::App for DiffuserApp {
                         self.last_preview_key = None;
                     }
                 }
+                if self.visualizer.is_vertical()
+                    && ui
+                        .checkbox(&mut self.show_visualizer_header, "Header")
+                        .changed()
+                {
+                    self.last_preview_key = None;
+                }
 
                 ui.separator();
                 let vertical = self.visualizer.is_vertical();
@@ -460,6 +470,7 @@ impl eframe::App for DiffuserApp {
                             },
                             output_path: out_path,
                             visualizer: self.visualizer,
+                            show_visualizer_header: self.show_visualizer_header,
                             audio_track: self.audio_track.clone(),
                             audio_volume: self.audio_volume,
                         };

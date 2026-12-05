@@ -48,6 +48,7 @@ pub fn render_visualizer(
     total_secs: f32,
     width: u32,
     height: u32,
+    show_header: bool,
 ) -> Vec<u8> {
     let mut pixmap = Pixmap::new(width, height).expect("valid visualizer pixmap dimensions");
     let bg = meta.background_color();
@@ -72,23 +73,26 @@ pub fn render_visualizer(
     let title_size = (26.0 * scale).max(12.0);
     let content_w = (width as f32 - pad_x * 2.0).max(100.0);
 
-    let time_str = format!(
-        "{} / {}",
-        format_mm_ss(features.track_time_secs),
-        format_mm_ss(features.track_duration_secs)
-    );
-    engine.draw_text_line(
-        &mut pixmap,
-        &time_str,
-        pad_x,
-        pad_y,
-        content_w,
-        title_size,
-        muted,
-        Some(Align::Right),
-    );
-
-    let body_top = pad_y + title_size * 2.0;
+    let body_top = if show_header {
+        let time_str = format!(
+            "{} / {}",
+            format_mm_ss(features.track_time_secs),
+            format_mm_ss(features.track_duration_secs)
+        );
+        engine.draw_text_line(
+            &mut pixmap,
+            &time_str,
+            pad_x,
+            pad_y,
+            content_w,
+            title_size,
+            muted,
+            Some(Align::Right),
+        );
+        pad_y + title_size * 2.0
+    } else {
+        pad_y
+    };
     let footer_h = (48.0 * scale).max(24.0);
     let body_h = (height as f32 - body_top - pad_y - footer_h).max(60.0);
 
@@ -358,8 +362,11 @@ mod tests {
             VisualizerKind::SpectrumBars,
             VisualizerKind::Waveform,
         ] {
-            let buf = render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480);
+            let buf = render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480, true);
             assert_eq!(buf.len(), 540 * 480 * 4);
+            let buf_no_hdr =
+                render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480, false);
+            assert_eq!(buf_no_hdr.len(), 540 * 480 * 4);
         }
     }
 }

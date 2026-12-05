@@ -49,6 +49,7 @@ pub struct ExportSettings {
     pub transition_secs: f32,
     pub output_path: PathBuf,
     pub visualizer: VisualizerKind,
+    pub show_visualizer_header: bool,
     pub audio_track: Option<AudioTrack>,
     pub audio_volume: f32,
 }
@@ -245,6 +246,7 @@ fn run_export(
                     total_secs,
                     width,
                     vis_h,
+                    settings.show_visualizer_header,
                 );
                 full_frame_buf[slide_bytes..].copy_from_slice(&vis_buf);
                 &full_frame_buf
