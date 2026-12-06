@@ -1,5 +1,8 @@
 use crate::audio::AudioTrack;
 use crate::deck::Deck;
+use crate::post_process::{
+    frame_params_from_audio, GpuPostProcessor, PostProcessConfig, PostProcessEffect,
+};
 use crate::renderer::{blend_frames, RenderEngine};
 use crate::timing::{sample_timeline_at, total_duration, SlideWindow};
 use crate::visualizer::{render_visualizer, VisualizerKind};
@@ -51,6 +54,7 @@ pub struct ExportSettings {
     pub visualizer: VisualizerKind,
     pub show_visualizer_header: bool,
     pub visualizer_sensitivity: f32,
+    pub post_process: PostProcessConfig,
     pub audio_track: Option<AudioTrack>,
     pub audio_volume: f32,
 }
@@ -210,6 +214,15 @@ fn run_export(
         Vec::new()
     };
 
+    let shader_active = settings.post_process.effect != PostProcessEffect::None
+        && settings.post_process.intensity > 0.001
+        && (vertical || settings.post_process.apply_to_slides);
+    let mut gpu_post = if shader_active {
+        Some(GpuPostProcessor::new()?)
+    } else {
+        None
+    };
+
     for frame_idx in 0..total_frames {
         if cancel.load(Ordering::Relaxed) {
             drop(stdin);
@@ -220,6 +233,7 @@ fn run_export(
 
         let t = frame_idx as f32 / settings.fps as f32;
         if let Some(sample) = sample_timeline_at(windows, t, settings.transition_secs) {
+            let mut blended = false;
             let slide_slice: &[u8] = if let Some(next) = sample.next_idx {
                 if sample.blend_alpha > 0.001 {
                     blend_frames(
@@ -228,6 +242,7 @@ fn run_export(
                         sample.blend_alpha,
                         &mut blend_buf,
                     );
+                    blended = true;
                     &blend_buf
                 } else {
                     &slide_buffers[sample.current_idx]
@@ -236,9 +251,18 @@ fn run_export(
                 &slide_buffers[sample.current_idx]
             };
 
+            let params = gpu_post.as_ref().map(|_| {
+                frame_params_from_audio(
+                    settings.audio_track.as_ref(),
+                    t,
+                    total_secs,
+                    settings.visualizer_sensitivity,
+                )
+            });
+
             let frame_slice: &[u8] = if vertical {
                 full_frame_buf[..slide_bytes].copy_from_slice(slide_slice);
-                let vis_buf = render_visualizer(
+                let mut vis_buf = render_visualizer(
                     &mut engine,
                     settings.visualizer,
                     &deck.metadata,
@@ -250,8 +274,34 @@ fn run_export(
                     settings.show_visualizer_header,
                     settings.visualizer_sensitivity,
                 );
+                if !settings.post_process.apply_to_slides {
+                    if let (Some(gpu), Some(p)) = (&mut gpu_post, params) {
+                        gpu.process_rgba(&mut vis_buf, width, vis_h, settings.post_process, p);
+                    }
+                }
                 full_frame_buf[slide_bytes..].copy_from_slice(&vis_buf);
+                if settings.post_process.apply_to_slides {
+                    if let (Some(gpu), Some(p)) = (&mut gpu_post, params) {
+                        gpu.process_rgba(
+                            &mut full_frame_buf,
+                            width,
+                            height,
+                            settings.post_process,
+                            p,
+                        );
+                    }
+                }
                 &full_frame_buf
+            } else if settings.post_process.apply_to_slides {
+                if let (Some(gpu), Some(p)) = (&mut gpu_post, params) {
+                    if !blended {
+                        blend_buf.copy_from_slice(&slide_buffers[sample.current_idx]);
+                    }
+                    gpu.process_rgba(&mut blend_buf, width, height, settings.post_process, p);
+                    &blend_buf
+                } else {
+                    slide_slice
+                }
             } else {
                 slide_slice
             };

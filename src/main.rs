@@ -3,6 +3,7 @@ mod audio;
 mod color;
 mod deck;
 mod export;
+mod post_process;
 mod renderer;
 mod timing;
 mod visualizer;

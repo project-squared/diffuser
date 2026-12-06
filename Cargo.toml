@@ -12,3 +12,6 @@ rfd = "0.18"
 tiny-skia = "0.11"
 cosmic-text = "0.12"
 rodio = "0.20"
+wgpu = "30.0"
+bytemuck = { version = "1.25", features = ["derive"] }
+pollster = "1.0"

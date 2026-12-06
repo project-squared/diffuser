@@ -1,6 +1,9 @@
 use crate::audio::{AudioPlayer, AudioTrack};
 use crate::deck::Deck;
 use crate::export::{start_export, ExportHandle, ExportSettings, ExportState, ResolutionPreset};
+use crate::post_process::{
+    frame_params_from_audio, GpuPostProcessor, PostProcessConfig, PostProcessEffect,
+};
 use crate::renderer::{blend_frames, RenderEngine};
 use crate::timing::{
     auto_duration, build_timeline, sample_timeline_at, total_duration, SpeedPreset, TimingConfig,
@@ -53,6 +56,7 @@ pub struct DiffuserApp {
     visualizer: VisualizerKind,
     show_visualizer_header: bool,
     visualizer_sensitivity: f32,
+    post_process: PostProcessConfig,
 
     audio_track: Option<AudioTrack>,
     audio_volume: f32,
@@ -64,9 +68,20 @@ pub struct DiffuserApp {
     last_frame_time: Option<f64>,
 
     render_engine: RenderEngine,
+    gpu_post_processor: Option<GpuPostProcessor>,
+    gpu_error: Option<String>,
     cached_slides: Vec<Vec<u8>>,
     preview_texture: Option<TextureHandle>,
-    last_preview_key: Option<(usize, Option<usize>, u8, u32, VisualizerKind)>,
+    last_preview_key: Option<(
+        usize,
+        Option<usize>,
+        u8,
+        u32,
+        VisualizerKind,
+        PostProcessEffect,
+        u32,
+        bool,
+    )>,
 
     export_handle: Option<ExportHandle>,
     export_status: Option<ExportState>,
@@ -85,6 +100,7 @@ impl DiffuserApp {
             visualizer: VisualizerKind::None,
             show_visualizer_header: true,
             visualizer_sensitivity: 1.5,
+            post_process: PostProcessConfig::default(),
             audio_track: None,
             audio_volume: 0.8,
             audio_player: AudioPlayer::new(),
@@ -93,6 +109,8 @@ impl DiffuserApp {
             playing: false,
             last_frame_time: None,
             render_engine: RenderEngine::new(),
+            gpu_post_processor: None,
+            gpu_error: None,
             cached_slides: Vec::new(),
             preview_texture: None,
             last_preview_key: None,
@@ -201,17 +219,24 @@ impl DiffuserApp {
             return;
         };
         let alpha_q = (sample.blend_alpha * 255.0).round() as u8;
-        let time_q = if self.visualizer.is_vertical() {
+        let shader_active = self.post_process.effect != PostProcessEffect::None
+            && self.post_process.intensity > 0.001
+            && (self.visualizer.is_vertical() || self.post_process.apply_to_slides);
+        let time_q = if self.visualizer.is_vertical() || shader_active {
             (self.playhead_secs * 30.0).round() as u32
         } else {
             0
         };
+        let intensity_q = (self.post_process.intensity * 100.0).round() as u32;
         let key = (
             sample.current_idx,
             sample.next_idx,
             alpha_q,
             time_q,
             self.visualizer,
+            self.post_process.effect,
+            intensity_q,
+            self.post_process.apply_to_slides,
         );
         if self.last_preview_key == Some(key) && self.preview_texture.is_some() {
             return;
@@ -240,10 +265,10 @@ impl DiffuserApp {
             self.cached_slides[sample.current_idx].clone()
         };
 
-        let pixels = if vertical {
+        let mut pixels = if vertical {
             let mut full = Vec::with_capacity((pw * ph * 4) as usize);
             full.extend_from_slice(&slide_pixels);
-            let vis = render_visualizer(
+            let mut vis = render_visualizer(
                 &mut self.render_engine,
                 self.visualizer,
                 &self.deck.metadata,
@@ -255,11 +280,18 @@ impl DiffuserApp {
                 self.show_visualizer_header,
                 self.visualizer_sensitivity,
             );
+            if shader_active && !self.post_process.apply_to_slides {
+                self.apply_post_process(&mut vis, pw, vis_h, total_secs);
+            }
             full.extend_from_slice(&vis);
             full
         } else {
             slide_pixels
         };
+
+        if shader_active && self.post_process.apply_to_slides {
+            self.apply_post_process(&mut pixels, pw, ph, total_secs);
+        }
 
         let image = ColorImage::from_rgba_unmultiplied([pw as usize, ph as usize], &pixels);
         match &mut self.preview_texture {
@@ -271,6 +303,30 @@ impl DiffuserApp {
                     egui::TextureOptions::LINEAR,
                 ));
             }
+        }
+    }
+
+    fn apply_post_process(
+        &mut self,
+        rgba: &mut [u8],
+        width: u32,
+        height: u32,
+        total_secs: f32,
+    ) {
+        if self.gpu_post_processor.is_none() && self.gpu_error.is_none() {
+            match GpuPostProcessor::new() {
+                Ok(gpu) => self.gpu_post_processor = Some(gpu),
+                Err(err) => self.gpu_error = Some(err),
+            }
+        }
+        if let Some(gpu) = &mut self.gpu_post_processor {
+            let params = frame_params_from_audio(
+                self.audio_track.as_ref(),
+                self.playhead_secs,
+                total_secs,
+                self.visualizer_sensitivity,
+            );
+            gpu.process_rgba(rgba, width, height, self.post_process, params);
         }
     }
 
@@ -433,6 +489,41 @@ impl eframe::App for DiffuserApp {
                 }
 
                 ui.separator();
+                ui.label("Shader:");
+                let prev_effect = self.post_process.effect;
+                egui::ComboBox::from_id_salt("shader_combo")
+                    .selected_text(self.post_process.effect.label())
+                    .show_ui(ui, |ui| {
+                        for effect in PostProcessEffect::ALL {
+                            ui.selectable_value(
+                                &mut self.post_process.effect,
+                                effect,
+                                effect.label(),
+                            );
+                        }
+                    });
+                if self.post_process.effect != prev_effect {
+                    self.last_preview_key = None;
+                }
+                if self.post_process.effect != PostProcessEffect::None {
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.post_process.intensity, 0.0..=1.0)
+                                .text("Intensity"),
+                        )
+                        .changed()
+                    {
+                        self.last_preview_key = None;
+                    }
+                    if ui
+                        .checkbox(&mut self.post_process.apply_to_slides, "Apply to Slides")
+                        .changed()
+                    {
+                        self.last_preview_key = None;
+                    }
+                }
+
+                ui.separator();
                 let vertical = self.visualizer.is_vertical();
                 egui::ComboBox::from_id_salt("res_combo")
                     .selected_text(self.resolution.label_for(vertical))
@@ -486,6 +577,7 @@ impl eframe::App for DiffuserApp {
                             visualizer: self.visualizer,
                             show_visualizer_header: self.show_visualizer_header,
                             visualizer_sensitivity: self.visualizer_sensitivity,
+                            post_process: self.post_process,
                             audio_track: self.audio_track.clone(),
                             audio_volume: self.audio_volume,
                         };
@@ -498,6 +590,9 @@ impl eframe::App for DiffuserApp {
 
             if let Some(err) = &self.audio_error {
                 ui.colored_label(Color32::LIGHT_RED, format!("Audio error: {err}"));
+            }
+            if let Some(err) = &self.gpu_error {
+                ui.colored_label(Color32::LIGHT_RED, format!("Shader error: {err}"));
             }
 
             if let Some(status) = &self.export_status {
