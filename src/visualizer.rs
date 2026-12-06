@@ -44,26 +44,26 @@ impl VisualizerKind {
         Self::EqualizerGrid,
     ];
 
-    pub fn is_vertical(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         !matches!(self, Self::None)
     }
 
     pub fn label(&self) -> &'static str {
         match self {
-            Self::None => "None (16:9)",
-            Self::StepSequencer => "Step Sequencer (9:16)",
-            Self::SpectrumBars => "Spectrum Bars (9:16)",
-            Self::Waveform => "Waveform (9:16)",
-            Self::CircularSpectrum => "Circular Spectrum (9:16)",
-            Self::RadialWaveform => "Radial Waveform (9:16)",
-            Self::ConcentricRings => "Concentric Rings (9:16)",
-            Self::VuMeters => "VU Meters (9:16)",
-            Self::Lissajous => "Lissajous Scope (9:16)",
-            Self::Starfield => "Starfield (9:16)",
-            Self::ParticleBurst => "Particle Burst (9:16)",
-            Self::DigitalRain => "Digital Rain (9:16)",
-            Self::AuroraWaves => "Aurora Waves (9:16)",
-            Self::EqualizerGrid => "Equalizer Grid (9:16)",
+            Self::None => "None",
+            Self::StepSequencer => "Step Sequencer",
+            Self::SpectrumBars => "Spectrum Bars",
+            Self::Waveform => "Waveform",
+            Self::CircularSpectrum => "Circular Spectrum",
+            Self::RadialWaveform => "Radial Waveform",
+            Self::ConcentricRings => "Concentric Rings",
+            Self::VuMeters => "VU Meters",
+            Self::Lissajous => "Lissajous Scope",
+            Self::Starfield => "Starfield",
+            Self::ParticleBurst => "Particle Burst",
+            Self::DigitalRain => "Digital Rain",
+            Self::AuroraWaves => "Aurora Waves",
+            Self::EqualizerGrid => "Equalizer Grid",
         }
     }
 }
@@ -80,6 +80,7 @@ pub fn render_visualizer(
     height: u32,
     show_header: bool,
     sensitivity: f32,
+    side_by_side: bool,
 ) -> Vec<u8> {
     let mut pixmap = Pixmap::new(width, height).expect("valid visualizer pixmap dimensions");
     let bg = meta.background_color();
@@ -96,12 +97,17 @@ pub fn render_visualizer(
         *b = (*b * sens).clamp(0.0, 1.0);
     }
 
-    let scale = height as f32 / 960.0;
+    let scale = width.min(height) as f32 / 960.0;
     let pad_x = (64.0 * scale).round();
     let pad_y = (44.0 * scale).round();
 
-    // Subtle top divider separating presentation (top half) and visualizer (bottom half)
-    if let Some(div_rect) = Rect::from_xywh(0.0, 0.0, width as f32, (3.0 * scale).max(1.0)) {
+    // Subtle divider separating presentation and visualizer
+    let div_rect = if side_by_side {
+        Rect::from_xywh(0.0, 0.0, (3.0 * scale).max(1.0), height as f32)
+    } else {
+        Rect::from_xywh(0.0, 0.0, width as f32, (3.0 * scale).max(1.0))
+    };
+    if let Some(div_rect) = div_rect {
         fill_rounded_rect(&mut pixmap, div_rect, 0.0, surface);
     }
 
@@ -1010,10 +1016,33 @@ mod tests {
             VisualizerKind::SpectrumBars,
             VisualizerKind::Waveform,
         ] {
-            let buf = render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480, true, 1.5);
+            let buf = render_visualizer(
+                &mut engine,
+                kind,
+                &meta,
+                None,
+                1.5,
+                10.0,
+                540,
+                480,
+                true,
+                1.5,
+                false,
+            );
             assert_eq!(buf.len(), 540 * 480 * 4);
-            let buf_no_hdr =
-                render_visualizer(&mut engine, kind, &meta, None, 1.5, 10.0, 540, 480, false, 1.5);
+            let buf_no_hdr = render_visualizer(
+                &mut engine,
+                kind,
+                &meta,
+                None,
+                1.5,
+                10.0,
+                540,
+                480,
+                false,
+                1.5,
+                false,
+            );
             assert_eq!(buf_no_hdr.len(), 540 * 480 * 4);
         }
     }

@@ -12,6 +12,163 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum AspectRatio {
+    #[default]
+    R16x9,
+    R9x16,
+    R1x1,
+    R3x4,
+    R4x3,
+}
+
+impl AspectRatio {
+    pub const ALL: [Self; 5] = [Self::R16x9, Self::R9x16, Self::R1x1, Self::R3x4, Self::R4x3];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::R16x9 => "16:9",
+            Self::R9x16 => "9:16",
+            Self::R1x1 => "1:1",
+            Self::R3x4 => "3:4",
+            Self::R4x3 => "4:3",
+        }
+    }
+
+    pub fn ratio(&self) -> (u32, u32) {
+        match self {
+            Self::R16x9 => (16, 9),
+            Self::R9x16 => (9, 16),
+            Self::R1x1 => (1, 1),
+            Self::R3x4 => (3, 4),
+            Self::R4x3 => (4, 3),
+        }
+    }
+
+    pub fn is_landscape(&self) -> bool {
+        matches!(self, Self::R16x9 | Self::R4x3)
+    }
+
+    pub fn preview_dimensions(&self) -> (u32, u32) {
+        match self {
+            Self::R16x9 => (960, 540),
+            Self::R9x16 => (540, 960),
+            Self::R1x1 => (540, 540),
+            Self::R4x3 => (720, 540),
+            Self::R3x4 => (540, 720),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResolutionAnchor {
+    #[default]
+    ShortEdge,
+    LongEdge,
+}
+
+impl ResolutionAnchor {
+    pub const ALL: [Self; 2] = [Self::ShortEdge, Self::LongEdge];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::ShortEdge => "Short Edge",
+            Self::LongEdge => "Long Edge",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitOrientation {
+    TopBottom,
+    SideBySide,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameLayout {
+    pub total_w: u32,
+    pub total_h: u32,
+    pub slide_w: u32,
+    pub slide_h: u32,
+    pub vis_w: u32,
+    pub vis_h: u32,
+    pub split: Option<SplitOrientation>,
+}
+
+impl FrameLayout {
+    pub fn compute(total_w: u32, total_h: u32, aspect: AspectRatio, vis_active: bool) -> Self {
+        if !vis_active {
+            return Self {
+                total_w,
+                total_h,
+                slide_w: total_w,
+                slide_h: total_h,
+                vis_w: 0,
+                vis_h: 0,
+                split: None,
+            };
+        }
+        if aspect.is_landscape() {
+            let slide_w = total_w / 2;
+            let vis_w = total_w - slide_w;
+            Self {
+                total_w,
+                total_h,
+                slide_w,
+                slide_h: total_h,
+                vis_w,
+                vis_h: total_h,
+                split: Some(SplitOrientation::SideBySide),
+            }
+        } else {
+            let slide_h = total_h / 2;
+            let vis_h = total_h - slide_h;
+            Self {
+                total_w,
+                total_h,
+                slide_w: total_w,
+                slide_h,
+                vis_w: total_w,
+                vis_h,
+                split: Some(SplitOrientation::TopBottom),
+            }
+        }
+    }
+}
+
+/// Composes `slide_rgba` and `vis_rgba` into `out_rgba` according to `layout`.
+pub fn compose_split_frame(
+    slide_rgba: &[u8],
+    vis_rgba: &[u8],
+    layout: FrameLayout,
+    out_rgba: &mut [u8],
+) {
+    match layout.split {
+        None => {
+            out_rgba.copy_from_slice(slide_rgba);
+        }
+        Some(SplitOrientation::TopBottom) => {
+            let slide_bytes = slide_rgba.len();
+            out_rgba[..slide_bytes].copy_from_slice(slide_rgba);
+            out_rgba[slide_bytes..].copy_from_slice(vis_rgba);
+        }
+        Some(SplitOrientation::SideBySide) => {
+            let slide_row_bytes = (layout.slide_w * 4) as usize;
+            let vis_row_bytes = (layout.vis_w * 4) as usize;
+            let total_row_bytes = (layout.total_w * 4) as usize;
+            for y in 0..layout.total_h as usize {
+                let dst_start = y * total_row_bytes;
+                let slide_start = y * slide_row_bytes;
+                let vis_start = y * vis_row_bytes;
+                out_rgba[dst_start..dst_start + slide_row_bytes]
+                    .copy_from_slice(&slide_rgba[slide_start..slide_start + slide_row_bytes]);
+                out_rgba[dst_start + slide_row_bytes..dst_start + total_row_bytes]
+                    .copy_from_slice(&vis_rgba[vis_start..vis_start + vis_row_bytes]);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolutionPreset {
     Hd720,
@@ -20,34 +177,64 @@ pub enum ResolutionPreset {
 }
 
 impl ResolutionPreset {
-    pub fn dimensions_for(&self, vertical: bool) -> (u32, u32) {
-        let (w, h) = match self {
-            Self::Hd720 => (1280, 720),
-            Self::FullHd1080 => (1920, 1080),
-            Self::Uhd4K => (3840, 2160),
-        };
-        if vertical {
-            (h, w)
-        } else {
-            (w, h)
+    fn short_base(&self) -> u32 {
+        match self {
+            Self::Hd720 => 720,
+            Self::FullHd1080 => 1080,
+            Self::Uhd4K => 2160,
         }
     }
 
-    pub fn label_for(&self, vertical: bool) -> &'static str {
-        match (self, vertical) {
-            (Self::Hd720, false) => "720p (1280×720)",
-            (Self::FullHd1080, false) => "1080p (1920×1080)",
-            (Self::Uhd4K, false) => "4K (3840×2160)",
-            (Self::Hd720, true) => "720p Vertical (720×1280)",
-            (Self::FullHd1080, true) => "1080p Vertical (1080×1920)",
-            (Self::Uhd4K, true) => "4K Vertical (2160×3840)",
+    fn long_base(&self) -> u32 {
+        match self {
+            Self::Hd720 => 1280,
+            Self::FullHd1080 => 1920,
+            Self::Uhd4K => 3840,
         }
+    }
+
+    fn short_name(&self) -> &'static str {
+        match self {
+            Self::Hd720 => "720p",
+            Self::FullHd1080 => "1080p",
+            Self::Uhd4K => "4K",
+        }
+    }
+
+    pub fn dimensions_for(&self, aspect: AspectRatio, anchor: ResolutionAnchor) -> (u32, u32) {
+        let (rw, rh) = aspect.ratio();
+        let (w, h) = match anchor {
+            ResolutionAnchor::ShortEdge => {
+                let base = self.short_base();
+                if rw <= rh {
+                    (base, (base * rh) / rw)
+                } else {
+                    ((base * rw) / rh, base)
+                }
+            }
+            ResolutionAnchor::LongEdge => {
+                let base = self.long_base();
+                if rw >= rh {
+                    (base, (base * rh) / rw)
+                } else {
+                    ((base * rw) / rh, base)
+                }
+            }
+        };
+        (w & !1, h & !1)
+    }
+
+    pub fn label_for(&self, aspect: AspectRatio, anchor: ResolutionAnchor) -> String {
+        let (w, h) = self.dimensions_for(aspect, anchor);
+        format!("{} ({w}×{h})", self.short_name())
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct ExportSettings {
     pub resolution: ResolutionPreset,
+    pub aspect_ratio: AspectRatio,
+    pub resolution_anchor: ResolutionAnchor,
     pub fps: u32,
     pub transition_secs: f32,
     pub output_path: PathBuf,
@@ -113,10 +300,11 @@ fn run_export(
     }
 
     let _ = tx.send(ExportState::RenderingSlides);
-    let vertical = settings.visualizer.is_vertical();
-    let (width, height) = settings.resolution.dimensions_for(vertical);
-    let slide_h = if vertical { height / 2 } else { height };
-    let vis_h = height - slide_h;
+    let vis_active = settings.visualizer.is_active();
+    let (width, height) = settings
+        .resolution
+        .dimensions_for(settings.aspect_ratio, settings.resolution_anchor);
+    let layout = FrameLayout::compute(width, height, settings.aspect_ratio, vis_active);
     let mut engine = RenderEngine::new();
 
     let mut slide_buffers = Vec::with_capacity(deck.slides.len());
@@ -124,7 +312,12 @@ fn run_export(
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
         }
-        slide_buffers.push(engine.render_slide(slide, &deck.metadata, width, slide_h));
+        slide_buffers.push(engine.render_slide(
+            slide,
+            &deck.metadata,
+            layout.slide_w,
+            layout.slide_h,
+        ));
     }
 
     let total_secs = total_duration(windows);
@@ -206,9 +399,9 @@ fn run_export(
         .take()
         .ok_or_else(|| "Failed to open ffmpeg stdin".to_string())?;
 
-    let slide_bytes = (width * slide_h * 4) as usize;
+    let slide_bytes = (layout.slide_w * layout.slide_h * 4) as usize;
     let mut blend_buf = vec![0u8; slide_bytes];
-    let mut full_frame_buf = if vertical {
+    let mut full_frame_buf = if vis_active {
         vec![0u8; (width * height * 4) as usize]
     } else {
         Vec::new()
@@ -216,7 +409,7 @@ fn run_export(
 
     let shader_active = settings.post_process.effect != PostProcessEffect::None
         && settings.post_process.intensity > 0.001
-        && (vertical || settings.post_process.apply_to_slides);
+        && (vis_active || settings.post_process.apply_to_slides);
     let mut gpu_post = if shader_active {
         Some(GpuPostProcessor::new()?)
     } else {
@@ -260,8 +453,8 @@ fn run_export(
                 )
             });
 
-            let frame_slice: &[u8] = if vertical {
-                full_frame_buf[..slide_bytes].copy_from_slice(slide_slice);
+            let frame_slice: &[u8] = if vis_active {
+                let side_by_side = layout.split == Some(SplitOrientation::SideBySide);
                 let mut vis_buf = render_visualizer(
                     &mut engine,
                     settings.visualizer,
@@ -269,17 +462,24 @@ fn run_export(
                     settings.audio_track.as_ref(),
                     t,
                     total_secs,
-                    width,
-                    vis_h,
+                    layout.vis_w,
+                    layout.vis_h,
                     settings.show_visualizer_header,
                     settings.visualizer_sensitivity,
+                    side_by_side,
                 );
                 if !settings.post_process.apply_to_slides {
                     if let (Some(gpu), Some(p)) = (&mut gpu_post, params) {
-                        gpu.process_rgba(&mut vis_buf, width, vis_h, settings.post_process, p);
+                        gpu.process_rgba(
+                            &mut vis_buf,
+                            layout.vis_w,
+                            layout.vis_h,
+                            settings.post_process,
+                            p,
+                        );
                     }
                 }
-                full_frame_buf[slide_bytes..].copy_from_slice(&vis_buf);
+                compose_split_frame(slide_slice, &vis_buf, layout, &mut full_frame_buf);
                 if settings.post_process.apply_to_slides {
                     if let (Some(gpu), Some(p)) = (&mut gpu_post, params) {
                         gpu.process_rgba(
@@ -337,10 +537,75 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolution_preset_dimensions_switch_for_vertical() {
-        assert_eq!(ResolutionPreset::FullHd1080.dimensions_for(false), (1920, 1080));
-        assert_eq!(ResolutionPreset::FullHd1080.dimensions_for(true), (1080, 1920));
-        assert_eq!(ResolutionPreset::Hd720.dimensions_for(true), (720, 1280));
-        assert_eq!(ResolutionPreset::Uhd4K.dimensions_for(true), (2160, 3840));
+    fn resolution_preset_dimensions_for_all_aspects_and_anchors() {
+        assert_eq!(
+            ResolutionPreset::FullHd1080
+                .dimensions_for(AspectRatio::R16x9, ResolutionAnchor::ShortEdge),
+            (1920, 1080)
+        );
+        assert_eq!(
+            ResolutionPreset::FullHd1080
+                .dimensions_for(AspectRatio::R9x16, ResolutionAnchor::ShortEdge),
+            (1080, 1920)
+        );
+        assert_eq!(
+            ResolutionPreset::FullHd1080
+                .dimensions_for(AspectRatio::R1x1, ResolutionAnchor::ShortEdge),
+            (1080, 1080)
+        );
+        assert_eq!(
+            ResolutionPreset::FullHd1080
+                .dimensions_for(AspectRatio::R1x1, ResolutionAnchor::LongEdge),
+            (1920, 1920)
+        );
+        assert_eq!(
+            ResolutionPreset::FullHd1080
+                .dimensions_for(AspectRatio::R4x3, ResolutionAnchor::ShortEdge),
+            (1440, 1080)
+        );
+        assert_eq!(
+            ResolutionPreset::FullHd1080
+                .dimensions_for(AspectRatio::R4x3, ResolutionAnchor::LongEdge),
+            (1920, 1440)
+        );
+        assert_eq!(
+            ResolutionPreset::FullHd1080
+                .dimensions_for(AspectRatio::R3x4, ResolutionAnchor::ShortEdge),
+            (1080, 1440)
+        );
+        assert_eq!(
+            ResolutionPreset::FullHd1080
+                .dimensions_for(AspectRatio::R3x4, ResolutionAnchor::LongEdge),
+            (1440, 1920)
+        );
+        for aspect in AspectRatio::ALL {
+            for res in [
+                ResolutionPreset::Hd720,
+                ResolutionPreset::FullHd1080,
+                ResolutionPreset::Uhd4K,
+            ] {
+                for anchor in ResolutionAnchor::ALL {
+                    let (w, h) = res.dimensions_for(aspect, anchor);
+                    assert_eq!(w % 2, 0);
+                    assert_eq!(h % 2, 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compose_split_frame_side_by_side_interleaves_rows() {
+        let layout = FrameLayout::compute(4, 2, AspectRatio::R16x9, true);
+        assert_eq!(layout.split, Some(SplitOrientation::SideBySide));
+        let slide = vec![1u8; 2 * 2 * 4];
+        let vis = vec![2u8; 2 * 2 * 4];
+        let mut out = vec![0u8; 4 * 2 * 4];
+        compose_split_frame(&slide, &vis, layout, &mut out);
+        // Row 0: 8 bytes of 1s, 8 bytes of 2s
+        assert!(out[0..8].iter().all(|&b| b == 1));
+        assert!(out[8..16].iter().all(|&b| b == 2));
+        // Row 1: 8 bytes of 1s, 8 bytes of 2s
+        assert!(out[16..24].iter().all(|&b| b == 1));
+        assert!(out[24..32].iter().all(|&b| b == 2));
     }
 }

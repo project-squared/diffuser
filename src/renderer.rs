@@ -72,7 +72,7 @@ impl RenderEngine {
         let bg = meta.background_color();
         pixmap.fill(Color::from_rgba8(bg.r, bg.g, bg.b, 255));
 
-        let scale = height as f32 / 1080.0;
+        let scale = width.min(height) as f32 / 1080.0;
         let pad_x = (120.0 * scale).round();
         let pad_y = (80.0 * scale).round();
         let content_width = (width as f32 - pad_x * 2.0).max(100.0);

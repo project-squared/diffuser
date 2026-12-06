@@ -1,6 +1,9 @@
 use crate::audio::{AudioPlayer, AudioTrack};
 use crate::deck::Deck;
-use crate::export::{start_export, ExportHandle, ExportSettings, ExportState, ResolutionPreset};
+use crate::export::{
+    compose_split_frame, start_export, AspectRatio, ExportHandle, ExportSettings, ExportState,
+    FrameLayout, ResolutionAnchor, ResolutionPreset, SplitOrientation,
+};
 use crate::post_process::{
     frame_params_from_audio, GpuPostProcessor, PostProcessConfig, PostProcessEffect,
 };
@@ -51,6 +54,8 @@ pub struct DiffuserApp {
     overrides: Vec<Option<f32>>,
 
     resolution: ResolutionPreset,
+    aspect_ratio: AspectRatio,
+    resolution_anchor: ResolutionAnchor,
     crossfade: bool,
     transition_secs: f32,
     visualizer: VisualizerKind,
@@ -77,6 +82,7 @@ pub struct DiffuserApp {
         Option<usize>,
         u8,
         u32,
+        AspectRatio,
         VisualizerKind,
         PostProcessEffect,
         u32,
@@ -95,6 +101,8 @@ impl DiffuserApp {
             timing: TimingConfig::default(),
             overrides: Vec::new(),
             resolution: ResolutionPreset::FullHd1080,
+            aspect_ratio: AspectRatio::R16x9,
+            resolution_anchor: ResolutionAnchor::ShortEdge,
             crossfade: true,
             transition_secs: 0.4,
             visualizer: VisualizerKind::None,
@@ -127,11 +135,7 @@ impl DiffuserApp {
     }
 
     fn preview_dimensions(&self) -> (u32, u32) {
-        if self.visualizer.is_vertical() {
-            (540, 960)
-        } else {
-            (960, 540)
-        }
+        self.aspect_ratio.preview_dimensions()
     }
 
     fn set_playing(&mut self, play: bool, total_secs: f32) {
@@ -187,18 +191,14 @@ impl DiffuserApp {
     fn rebuild_preview_cache(&mut self) {
         self.overrides.resize(self.deck.slides.len(), None);
         let (pw, ph) = self.preview_dimensions();
-        let slide_h = if self.visualizer.is_vertical() {
-            ph / 2
-        } else {
-            ph
-        };
+        let layout = FrameLayout::compute(pw, ph, self.aspect_ratio, self.visualizer.is_active());
         self.cached_slides = self
             .deck
             .slides
             .iter()
             .map(|s| {
                 self.render_engine
-                    .render_slide(s, &self.deck.metadata, pw, slide_h)
+                    .render_slide(s, &self.deck.metadata, layout.slide_w, layout.slide_h)
             })
             .collect();
         self.last_preview_key = None;
@@ -219,10 +219,11 @@ impl DiffuserApp {
             return;
         };
         let alpha_q = (sample.blend_alpha * 255.0).round() as u8;
+        let vis_active = self.visualizer.is_active();
         let shader_active = self.post_process.effect != PostProcessEffect::None
             && self.post_process.intensity > 0.001
-            && (self.visualizer.is_vertical() || self.post_process.apply_to_slides);
-        let time_q = if self.visualizer.is_vertical() || shader_active {
+            && (vis_active || self.post_process.apply_to_slides);
+        let time_q = if vis_active || shader_active {
             (self.playhead_secs * 30.0).round() as u32
         } else {
             0
@@ -233,6 +234,7 @@ impl DiffuserApp {
             sample.next_idx,
             alpha_q,
             time_q,
+            self.aspect_ratio,
             self.visualizer,
             self.post_process.effect,
             intensity_q,
@@ -244,13 +246,11 @@ impl DiffuserApp {
         self.last_preview_key = Some(key);
 
         let (pw, ph) = self.preview_dimensions();
-        let vertical = self.visualizer.is_vertical();
-        let slide_h = if vertical { ph / 2 } else { ph };
-        let vis_h = ph - slide_h;
+        let layout = FrameLayout::compute(pw, ph, self.aspect_ratio, vis_active);
 
         let slide_pixels = if let Some(next) = sample.next_idx {
             if sample.blend_alpha > 0.001 {
-                let mut out = vec![0u8; (pw * slide_h * 4) as usize];
+                let mut out = vec![0u8; (layout.slide_w * layout.slide_h * 4) as usize];
                 blend_frames(
                     &self.cached_slides[sample.current_idx],
                     &self.cached_slides[next],
@@ -265,9 +265,8 @@ impl DiffuserApp {
             self.cached_slides[sample.current_idx].clone()
         };
 
-        let mut pixels = if vertical {
-            let mut full = Vec::with_capacity((pw * ph * 4) as usize);
-            full.extend_from_slice(&slide_pixels);
+        let mut pixels = if vis_active {
+            let side_by_side = layout.split == Some(SplitOrientation::SideBySide);
             let mut vis = render_visualizer(
                 &mut self.render_engine,
                 self.visualizer,
@@ -275,15 +274,17 @@ impl DiffuserApp {
                 self.audio_track.as_ref(),
                 self.playhead_secs,
                 total_secs,
-                pw,
-                vis_h,
+                layout.vis_w,
+                layout.vis_h,
                 self.show_visualizer_header,
                 self.visualizer_sensitivity,
+                side_by_side,
             );
             if shader_active && !self.post_process.apply_to_slides {
-                self.apply_post_process(&mut vis, pw, vis_h, total_secs);
+                self.apply_post_process(&mut vis, layout.vis_w, layout.vis_h, total_secs);
             }
-            full.extend_from_slice(&vis);
+            let mut full = vec![0u8; (pw * ph * 4) as usize];
+            compose_split_frame(&slide_pixels, &vis, layout, &mut full);
             full
         } else {
             slide_pixels
@@ -463,20 +464,20 @@ impl eframe::App for DiffuserApp {
                         }
                     });
                 if self.visualizer != prev_vis {
-                    if self.visualizer.is_vertical() != prev_vis.is_vertical() {
+                    if self.visualizer.is_active() != prev_vis.is_active() {
                         self.rebuild_preview_cache();
                     } else {
                         self.last_preview_key = None;
                     }
                 }
-                if self.visualizer.is_vertical()
+                if self.visualizer.is_active()
                     && ui
                         .checkbox(&mut self.show_visualizer_header, "Header")
                         .changed()
                 {
                     self.last_preview_key = None;
                 }
-                if self.visualizer.is_vertical()
+                if self.visualizer.is_active()
                     && ui
                         .add(
                             egui::Slider::new(&mut self.visualizer_sensitivity, 0.0..=5.0)
@@ -524,16 +525,47 @@ impl eframe::App for DiffuserApp {
                 }
 
                 ui.separator();
-                let vertical = self.visualizer.is_vertical();
+                ui.label("Aspect:");
+                let prev_aspect = self.aspect_ratio;
+                egui::ComboBox::from_id_salt("aspect_combo")
+                    .selected_text(self.aspect_ratio.label())
+                    .show_ui(ui, |ui| {
+                        for aspect in AspectRatio::ALL {
+                            ui.selectable_value(&mut self.aspect_ratio, aspect, aspect.label());
+                        }
+                    });
+                if self.aspect_ratio != prev_aspect {
+                    self.rebuild_preview_cache();
+                }
+
+                egui::ComboBox::from_id_salt("anchor_combo")
+                    .selected_text(self.resolution_anchor.label())
+                    .show_ui(ui, |ui| {
+                        for anchor in ResolutionAnchor::ALL {
+                            ui.selectable_value(
+                                &mut self.resolution_anchor,
+                                anchor,
+                                anchor.label(),
+                            );
+                        }
+                    });
+
                 egui::ComboBox::from_id_salt("res_combo")
-                    .selected_text(self.resolution.label_for(vertical))
+                    .selected_text(
+                        self.resolution
+                            .label_for(self.aspect_ratio, self.resolution_anchor),
+                    )
                     .show_ui(ui, |ui| {
                         for res in [
                             ResolutionPreset::Hd720,
                             ResolutionPreset::FullHd1080,
                             ResolutionPreset::Uhd4K,
                         ] {
-                            ui.selectable_value(&mut self.resolution, res, res.label_for(vertical));
+                            ui.selectable_value(
+                                &mut self.resolution,
+                                res,
+                                res.label_for(self.aspect_ratio, self.resolution_anchor),
+                            );
                         }
                     });
 
@@ -567,6 +599,8 @@ impl eframe::App for DiffuserApp {
                     {
                         let settings = ExportSettings {
                             resolution: self.resolution,
+                            aspect_ratio: self.aspect_ratio,
+                            resolution_anchor: self.resolution_anchor,
                             fps: 30,
                             transition_secs: if self.crossfade {
                                 self.transition_secs
