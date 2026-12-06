@@ -452,8 +452,9 @@ impl eframe::App for DiffuserApp {
                 } else {
                     ui.weak("No audio");
                 }
+            });
 
-                ui.separator();
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Visualizer:");
                 let prev_vis = self.visualizer;
                 egui::ComboBox::from_id_salt("vis_combo")
@@ -537,18 +538,6 @@ impl eframe::App for DiffuserApp {
                 if self.aspect_ratio != prev_aspect {
                     self.rebuild_preview_cache();
                 }
-
-                egui::ComboBox::from_id_salt("anchor_combo")
-                    .selected_text(self.resolution_anchor.label())
-                    .show_ui(ui, |ui| {
-                        for anchor in ResolutionAnchor::ALL {
-                            ui.selectable_value(
-                                &mut self.resolution_anchor,
-                                anchor,
-                                anchor.label(),
-                            );
-                        }
-                    });
 
                 egui::ComboBox::from_id_salt("res_combo")
                     .selected_text(
