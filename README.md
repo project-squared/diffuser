@@ -8,7 +8,7 @@
 
 **Turn Markdown decks into viral, audio-reactive videos—no video editor required.**
 
-Write your slides in plain [Represent](https://github.com/pulldown-cmark/pulldown-cmark)-flavored Markdown and let Diffuser handle the rest. Built in Rust, it pairs crisp subpixel typography with real-time audio-reactive visuals and GPU-accelerated WGSL shaders to transform any presentation or story into a studio-grade MP4—all from an interactive `egui` studio.
+Write your slides in plain [Represent](https://github.com/project-squared/represent)-flavored Markdown and let Diffuser handle the rest. Built in Rust, it pairs crisp subpixel typography with real-time audio-reactive visuals and GPU-accelerated WGSL shaders to transform any presentation or story into a studio-grade MP4—all from an interactive `egui` studio.
 
 ### Why Diffuser?
 - **Markdown-to-MP4 in Seconds:** Skip timeline scrubbing and heavy video editors. Write a deck, preview it live, and export directly to timed MP4.
