@@ -6,7 +6,14 @@
 ![GPU](https://img.shields.io/badge/GPU-wgpu%2030-blueviolet)
 ![2D](https://img.shields.io/badge/2D-tiny--skia%20%2B%20cosmic--text-teal)
 
-**A Rust-based Markdown-to-Video presentation studio.** Diffuser parses [Represent](https://github.com/pulldown-cmark/pulldown-cmark)-flavored Markdown decks, renders slides with subpixel typography and audio-reactive visuals, applies GPU-accelerated WGSL post-processing, and exports timed MP4 videos—all from an interactive `egui` studio.
+**Turn Markdown decks into viral, audio-reactive videos—no video editor required.**
+
+Write your slides in plain [Represent](https://github.com/pulldown-cmark/pulldown-cmark)-flavored Markdown and let Diffuser handle the rest. Built in Rust, it pairs crisp subpixel typography with real-time audio-reactive visuals and GPU-accelerated WGSL shaders to transform any presentation or story into a studio-grade MP4—all from an interactive `egui` studio.
+
+### Why Diffuser?
+- **Markdown-to-MP4 in Seconds:** Skip timeline scrubbing and heavy video editors. Write a deck, preview it live, and export directly to timed MP4.
+- **Built to Stand Out:** Subpixel text shaping (`cosmic-text`), vector-crisp slides (`tiny-skia`), and custom GPU post-processing (`wgpu`) make every frame pop.
+- **Audio-Reactive Energy:** Syncs your slide timing with real-time audio visualizers (`rodio`) so your content feels alive and engaging.
 
 ![Diffuser](docs/screenshot.png)
 
