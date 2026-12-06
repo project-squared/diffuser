@@ -8,6 +8,8 @@
 
 **A Rust-based Markdown-to-Video presentation studio.** Diffuser parses [Represent](https://github.com/pulldown-cmark/pulldown-cmark)-flavored Markdown decks, renders slides with subpixel typography and audio-reactive visuals, applies GPU-accelerated WGSL post-processing, and exports timed MP4 videos—all from an interactive `egui` studio.
 
+![Diffuser](docs/screenshot.png)
+
 ---
 
 ## Engineering Highlights
