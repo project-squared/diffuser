@@ -4,6 +4,11 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Convert Represent Markdown presentations into timed MP4 videos with an egui studio."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/project-squared/diffuser"
+readme = "README.md"
+keywords = ["markdown", "video", "presentation", "egui", "mp4"]
+categories = ["multimedia::video", "gui", "command-line-utilities"]
 
 [dependencies]
 eframe = "0.38"
