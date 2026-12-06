@@ -63,6 +63,44 @@ flowchart LR
 
 ---
 
+## Installation on macOS
+
+### Quick Install (One-Liner)
+
+Download the pre-built Apple Silicon (`arm64`) binary for `v1.0.0` directly into `~/.local/bin/diffuser`:
+
+```bash
+mkdir -p ~/.local/bin && \
+curl -fsSL https://github.com/project-squared/diffuser/releases/download/v1.0.0/diffuser -o ~/.local/bin/diffuser && \
+chmod +x ~/.local/bin/diffuser
+```
+
+### PATH Setup
+
+Ensure `~/.local/bin` is in your `$PATH` (for example, in `~/.zshrc`):
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### macOS Gatekeeper Note
+
+If macOS blocks execution of the unnotarized binary, clear the quarantine attribute:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/diffuser
+```
+
+### Building from Source
+
+Alternatively, build from source with Cargo:
+
+```bash
+cargo build --release
+```
+
+---
+
 ## Quick Start
 
 ### Prerequisites
