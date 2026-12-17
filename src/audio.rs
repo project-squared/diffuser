@@ -169,7 +169,7 @@ pub fn sample_audio_features(
     let mut im = [0.0f32; FFT_SIZE];
     let mut sum_sq = 0.0f32;
 
-    for i in 0..FFT_SIZE {
+    for (i, slot) in re.iter_mut().enumerate() {
         let src_idx = (center_idx + i).saturating_sub(half);
         let sample = if src_idx < track.mono_samples.len() {
             track.mono_samples[src_idx]
@@ -178,7 +178,7 @@ pub fn sample_audio_features(
         };
         sum_sq += sample * sample;
         let hann = 0.5 * (1.0 - (2.0 * PI * i as f32 / (FFT_SIZE - 1) as f32).cos());
-        re[i] = sample * hann;
+        *slot = sample * hann;
     }
 
     let rms = ((sum_sq / FFT_SIZE as f32).sqrt() * 2.4).clamp(0.0, 1.0);

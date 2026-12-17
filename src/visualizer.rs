@@ -69,6 +69,7 @@ impl VisualizerKind {
 }
 
 /// Renders the visualizer into an RGBA8 buffer of size `width * height * 4`.
+#[allow(clippy::too_many_arguments)]
 pub fn render_visualizer(
     engine: &mut RenderEngine,
     kind: VisualizerKind,
@@ -554,8 +555,10 @@ fn stroke_path(
     width: f32,
 ) {
     let paint = make_paint(color, alpha_mul);
-    let mut stroke = Stroke::default();
-    stroke.width = width.max(1.0);
+    let stroke = Stroke {
+        width: width.max(1.0),
+        ..Default::default()
+    };
     pixmap.stroke_path(path, &paint, &stroke, Transform::identity(), None);
 }
 
@@ -808,6 +811,8 @@ fn draw_starfield(
     let speed = 0.35 + features.rms * 1.4;
 
     for i in 0..stars {
+        // Hash constant intentionally kept at full precision (decorative noise seed).
+        #[allow(clippy::excessive_precision)]
         let seed = (i as f32 * 12.9898).sin() * 43758.5453;
         let angle = (seed.fract().abs()) * std::f32::consts::TAU;
         let z = ((seed * 0.37).fract().abs() - (t_secs * speed * 0.25)).rem_euclid(1.0);

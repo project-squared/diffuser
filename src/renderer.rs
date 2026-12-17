@@ -27,6 +27,7 @@ impl RenderEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_text_line(
         &mut self,
         pixmap: &mut Pixmap,

@@ -79,6 +79,7 @@ pub struct DiffuserApp {
     gpu_error: Option<String>,
     cached_slides: Vec<Vec<u8>>,
     preview_texture: Option<TextureHandle>,
+    #[allow(clippy::type_complexity)]
     last_preview_key: Option<(
         usize,
         Option<usize>,

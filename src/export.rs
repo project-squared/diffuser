@@ -60,6 +60,9 @@ impl AspectRatio {
     }
 }
 
+// `LongEdge`, `ALL`, and `label` are part of the export-settings surface and
+// exercised by tests; only `ShortEdge` is constructed by the current UI.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResolutionAnchor {
     #[default]
@@ -67,6 +70,7 @@ pub enum ResolutionAnchor {
     LongEdge,
 }
 
+#[allow(dead_code)]
 impl ResolutionAnchor {
     pub const ALL: [Self; 2] = [Self::ShortEdge, Self::LongEdge];
 
