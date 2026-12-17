@@ -1,7 +1,7 @@
 use crate::audio::{AudioPlayer, AudioTrack};
 use crate::deck::Deck;
 use crate::export::{
-    compose_split_frame, start_export, AspectRatio, ExportHandle, ExportSettings, ExportState,
+    compose_split_frame, start_export, AspectRatio, CompressionPreset, ExportHandle, ExportSettings, ExportState,
     FrameLayout, ResolutionAnchor, ResolutionPreset, SplitOrientation,
 };
 use crate::post_process::{
@@ -56,6 +56,8 @@ pub struct DiffuserApp {
     resolution: ResolutionPreset,
     aspect_ratio: AspectRatio,
     resolution_anchor: ResolutionAnchor,
+    compression: CompressionPreset,
+    hw_accel: bool,
     crossfade: bool,
     transition_secs: f32,
     visualizer: VisualizerKind,
@@ -103,6 +105,8 @@ impl DiffuserApp {
             resolution: ResolutionPreset::FullHd1080,
             aspect_ratio: AspectRatio::R16x9,
             resolution_anchor: ResolutionAnchor::ShortEdge,
+            compression: CompressionPreset::Balanced,
+            hw_accel: cfg!(target_os = "macos"),
             crossfade: true,
             transition_secs: 0.4,
             visualizer: VisualizerKind::None,
@@ -580,7 +584,20 @@ impl eframe::App for DiffuserApp {
                         ui.spinner();
                     }
                     ctx.request_repaint();
-                } else if ui.button("Export MP4").clicked() {
+                } else {
+                    egui::ComboBox::from_id_salt("compression_preset")
+                        .selected_text(self.compression.label())
+                        .width(105.0)
+                        .show_ui(ui, |ui| {
+                            for preset in CompressionPreset::ALL {
+                                ui.selectable_value(&mut self.compression, preset, preset.label());
+                            }
+                        });
+                    if cfg!(target_os = "macos") {
+                        ui.checkbox(&mut self.hw_accel, "HW Accel")
+                            .on_hover_text("Use macOS VideoToolbox hardware H.264 encoder when available");
+                    }
+                    if ui.button("Export MP4").clicked() {
                     if let Some(out_path) = rfd::FileDialog::new()
                         .add_filter("MP4 Video", &["mp4"])
                         .set_file_name("presentation.mp4")
@@ -590,6 +607,8 @@ impl eframe::App for DiffuserApp {
                             resolution: self.resolution,
                             aspect_ratio: self.aspect_ratio,
                             resolution_anchor: self.resolution_anchor,
+                            compression: self.compression,
+                            hw_accel: self.hw_accel,
                             fps: 30,
                             transition_secs: if self.crossfade {
                                 self.transition_secs
@@ -607,6 +626,7 @@ impl eframe::App for DiffuserApp {
                         self.export_handle =
                             Some(start_export(self.deck.clone(), windows.clone(), settings));
                         self.export_status = Some(ExportState::RenderingSlides);
+                    }
                     }
                 }
             });

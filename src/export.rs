@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum AspectRatio {
@@ -230,7 +230,57 @@ impl ResolutionPreset {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompressionPreset {
+    High,
+    #[default]
+    Balanced,
+    Small,
+}
+
+impl CompressionPreset {
+    pub const ALL: [Self; 3] = [Self::High, Self::Balanced, Self::Small];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::High => "High Quality",
+            Self::Balanced => "Balanced",
+            Self::Small => "Small File",
+        }
+    }
+
+    pub fn libx264_args(&self) -> Vec<&'static str> {
+        match self {
+            Self::High => vec!["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "faster", "-crf", "18"],
+            Self::Balanced => vec![
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "faster", "-crf", "23", "-tune", "stillimage",
+            ],
+            Self::Small => vec![
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "28", "-tune", "stillimage",
+            ],
+        }
+    }
+
+    pub fn videotoolbox_args(&self) -> Vec<&'static str> {
+        match self {
+            Self::High => vec!["-c:v", "h264_videotoolbox", "-pix_fmt", "yuv420p", "-q:v", "75"],
+            Self::Balanced => vec!["-c:v", "h264_videotoolbox", "-pix_fmt", "yuv420p", "-q:v", "60"],
+            Self::Small => vec!["-c:v", "h264_videotoolbox", "-pix_fmt", "yuv420p", "-q:v", "45"],
+        }
+    }
+}
+
+pub fn has_videotoolbox() -> bool {
+    static HAS_VT: OnceLock<bool> = OnceLock::new();
+    *HAS_VT.get_or_init(|| {
+        Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("h264_videotoolbox"))
+            .unwrap_or(false)
+    })
+}
+
 pub struct ExportSettings {
     pub resolution: ResolutionPreset,
     pub aspect_ratio: AspectRatio,
@@ -244,6 +294,8 @@ pub struct ExportSettings {
     pub post_process: PostProcessConfig,
     pub audio_track: Option<AudioTrack>,
     pub audio_volume: f32,
+    pub compression: CompressionPreset,
+    pub hw_accel: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -347,18 +399,14 @@ fn run_export(
         cmd.arg("-i").arg(&track.path);
     }
 
-    cmd.args([
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-preset",
-        "medium",
-        "-crf",
-        "18",
-        "-movflags",
-        "+faststart",
-    ]);
+    let use_vt = settings.hw_accel && has_videotoolbox();
+    let v_args = if use_vt {
+        settings.compression.videotoolbox_args()
+    } else {
+        settings.compression.libx264_args()
+    };
+    cmd.args(&v_args);
+    cmd.args(["-movflags", "+faststart"]);
 
     if settings.audio_track.is_some() {
         let fade_dur = 1.0f32.min(total_secs * 0.25);
@@ -416,9 +464,30 @@ fn run_export(
         None
     };
 
+    let (frame_tx, frame_rx) = mpsc::sync_channel::<Vec<u8>>(4);
+    let writer_tx = tx.clone();
+    let writer_handle = std::thread::spawn(move || -> Result<(), String> {
+        let mut frames_done = 0usize;
+        for frame in frame_rx {
+            stdin
+                .write_all(&frame)
+                .map_err(|e| format!("Failed writing frame to ffmpeg: {e}"))?;
+            frames_done += 1;
+            if frames_done % 5 == 0 || frames_done == total_frames {
+                let _ = writer_tx.send(ExportState::Encoding {
+                    frames_done,
+                    total_frames,
+                });
+            }
+        }
+        drop(stdin);
+        Ok(())
+    });
+
     for frame_idx in 0..total_frames {
         if cancel.load(Ordering::Relaxed) {
-            drop(stdin);
+            drop(frame_tx);
+            let _ = writer_handle.join();
             let _ = child.kill();
             let _ = child.wait();
             return Ok(());
@@ -453,7 +522,7 @@ fn run_export(
                 )
             });
 
-            let frame_slice: &[u8] = if vis_active {
+            let frame_vec: Vec<u8> = if vis_active {
                 let side_by_side = layout.split == Some(SplitOrientation::SideBySide);
                 let mut vis_buf = render_visualizer(
                     &mut engine,
@@ -491,35 +560,32 @@ fn run_export(
                         );
                     }
                 }
-                &full_frame_buf
+                full_frame_buf.clone()
             } else if settings.post_process.apply_to_slides {
                 if let (Some(gpu), Some(p)) = (&mut gpu_post, params) {
                     if !blended {
                         blend_buf.copy_from_slice(&slide_buffers[sample.current_idx]);
                     }
                     gpu.process_rgba(&mut blend_buf, width, height, settings.post_process, p);
-                    &blend_buf
+                    blend_buf.clone()
                 } else {
-                    slide_slice
+                    slide_slice.to_vec()
                 }
             } else {
-                slide_slice
+                slide_slice.to_vec()
             };
 
-            stdin
-                .write_all(frame_slice)
-                .map_err(|e| format!("Failed writing frame to ffmpeg: {e}"))?;
-        }
-
-        if frame_idx % 5 == 0 || frame_idx + 1 == total_frames {
-            let _ = tx.send(ExportState::Encoding {
-                frames_done: frame_idx + 1,
-                total_frames,
-            });
+            if frame_tx.send(frame_vec).is_err() {
+                break;
+            }
         }
     }
 
-    drop(stdin);
+    drop(frame_tx);
+    writer_handle
+        .join()
+        .map_err(|_| "Encoder writer thread panicked".to_string())??;
+
     let output = child
         .wait_with_output()
         .map_err(|e| format!("Failed waiting for ffmpeg: {e}"))?;
