@@ -67,11 +67,11 @@ flowchart LR
 
 ### Quick Install (One-Liner)
 
-Download the pre-built Apple Silicon (`arm64`) binary for `v1.0.0` directly into `~/.local/bin/diffuser`:
+Download the pre-built Apple Silicon (`arm64`) binary for `v1.1.0` directly into `~/.local/bin/diffuser`:
 
 ```bash
 mkdir -p ~/.local/bin && \
-curl -fsSL https://github.com/project-squared/diffuser/releases/download/v1.0.0/diffuser -o ~/.local/bin/diffuser && \
+curl -fsSL https://github.com/project-squared/diffuser/releases/download/v1.1.0/diffuser -o ~/.local/bin/diffuser && \
 chmod +x ~/.local/bin/diffuser
 ```
 
@@ -85,9 +85,19 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ### macOS Gatekeeper Note
 
-If macOS blocks execution of the unnotarized binary, clear the quarantine attribute:
+The pre-built binary is not notarized, so macOS may kill it on first run with `zsh: killed` / `SIGKILL`. Run this full sequence once after installing (macOS 15+ replaces the quarantine attribute with `com.apple.provenance`, so removing `com.apple.quarantine` alone often fails with `No such xattr`):
 
 ```bash
+# Diagnose what macOS attached to the binary:
+xattr -l ~/.local/bin/diffuser
+
+# macOS 15+ (Sequoia): remove the provenance attribute
+xattr -d com.apple.provenance ~/.local/bin/diffuser
+
+# If still killed, ad-hoc re-sign (this is often the step that actually fixes it):
+codesign -s - --force ~/.local/bin/diffuser
+
+# Older macOS versions: remove the quarantine attribute instead
 xattr -d com.apple.quarantine ~/.local/bin/diffuser
 ```
 
@@ -97,6 +107,12 @@ Alternatively, build from source with Cargo:
 
 ```bash
 cargo build --release
+```
+
+Or install straight from crates.io:
+
+```bash
+cargo install diffuser
 ```
 
 ---
