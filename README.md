@@ -2,7 +2,6 @@
 
 ![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange?logo=rust)
 ![Edition](https://img.shields.io/badge/Edition-2024-blue)
-![GUI](https://img.shields.io/badge/GUI-egui%20%2F%20eframe-0.38-informational)
 ![GPU](https://img.shields.io/badge/GPU-wgpu%2030-blueviolet)
 ![2D](https://img.shields.io/badge/2D-tiny--skia%20%2B%20cosmic--text-teal)
 
